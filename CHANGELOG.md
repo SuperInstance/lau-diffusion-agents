@@ -3,6 +3,7 @@
 ## 0.2.0
 
 Wrong results:
+- `graph_heat_kernel` is NaN when `t` times the largest row sum is above 1e9, where rounding would spoil the result.
 - Gaussian noise was a uniform draw with variance 2/3. It is now standard normal everywhere.
 - `stable_random` and `stable_characteristic_function` were wrong for several alpha.
 - `FractionalDiffusion1D` was one sided with the wrong sign at alpha = 2.
@@ -15,6 +16,7 @@ Wrong results:
 - `AgentDiffusion::brownian_step` uses variance 2Dt.
 
 Input:
+- `position_distribution` with no bins and `new_random` with a huge spread no longer panic; `mean_position` and `covariance_tensor` are NaN with too few agents.
 - Invalid or oversize input gives NaN, an empty result or an error instead of a panic or an endless loop.
 - Estimates that are not known are NaN, not 0 (two older tests asserted 0 and were corrected).
 - Unstable steps are refused. `SpectralDecomposition` requires a finite symmetric matrix.

@@ -68,7 +68,7 @@ impl AgentDiffusion {
         let mut rng = rand::thread_rng();
         for value in this.state.positions.iter_mut().flatten() {
             *value = if spread > 0.0 && spread.is_finite() {
-                rng.gen_range(-spread..spread)
+                spread * (2.0 * rng.gen::<f64>() - 1.0)
             } else if spread == 0.0 {
                 0.0
             } else {
@@ -140,7 +140,9 @@ impl AgentDiffusion {
     }
 
     pub fn hmc_sample(&self, hmc_config: &HMCConfig, potential: &dyn PotentialEnergy) -> HMCResult {
-        let x0 = DVector::zeros(self.config.dimension);
+        // An oversize dimension gives no samples.
+        let held = self.config.dimension.min(crate::MAX_ELEMENTS + 1);
+        let x0 = DVector::zeros(if held > crate::MAX_ELEMENTS { 0 } else { held });
         crate::langevin::hmc_sample(hmc_config, &x0, potential)
     }
 
@@ -172,7 +174,7 @@ impl AgentDiffusion {
         let bin_width = (range.1 - range.0) / n_bins as f64;
         let mut counts = vec![0.0; n_bins];
         for &x in self.state.positions.iter().filter_map(|p| p.get(dim)) {
-            if x >= range.0 && x <= range.1 && bin_width > 0.0 {
+            if n_bins > 0 && x >= range.0 && x <= range.1 && bin_width > 0.0 {
                 let idx = ((x - range.0) / bin_width).floor() as usize;
                 counts[idx.min(n_bins - 1)] += 1.0;
             }
@@ -202,14 +204,19 @@ impl AgentDiffusion {
                 }
             }
         }
-        cov /= (n - 1.0).max(1.0);
+        // A sample covariance needs two agents.
+        cov /= n - 1.0;
+        if n < 2.0 {
+            cov.fill(f64::NAN);
+        }
         DiffusionTensor { tensor: cov }
     }
 
     pub fn mean_position(&self) -> Vec<f64> {
         let n = self.state.positions.len();
         if n == 0 {
-            return vec![0.0; self.config.dimension];
+            // No agents, so no mean.
+            return vec![f64::NAN; self.config.dimension.min(crate::MAX_ELEMENTS)];
         }
         let mut mean = vec![0.0; self.config.dimension];
         for pos in &self.state.positions {

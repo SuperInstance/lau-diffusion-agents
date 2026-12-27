@@ -190,3 +190,37 @@ fn bad_input_does_not_panic_or_loop() {
     assert!(quantile_function(&empty, 0.5).is_nan());
     assert_eq!(spectral_gap(&[f64::NAN, 1.0]), None);
 }
+
+#[test]
+fn agents_at_the_edges_do_not_panic() {
+    let config = AgentDiffusionConfig {
+        n_agents: 2,
+        ..Default::default()
+    };
+    let a = AgentDiffusion::new(config.clone());
+    assert!(a.position_distribution(0, 0, (0.0, 1.0)).support.is_empty());
+    let wide = AgentDiffusion::new_random(config.clone(), f64::MAX);
+    assert!(wide.state.positions.iter().flatten().all(|x| x.is_finite()));
+    let none = AgentDiffusion::new(AgentDiffusionConfig {
+        dimension: usize::MAX,
+        ..config.clone()
+    });
+    assert!(none.mean_position().len() <= lau_diffusion_agents::MAX_ELEMENTS);
+    let lone = AgentDiffusion::new(AgentDiffusionConfig {
+        n_agents: 0,
+        ..config
+    });
+    assert!(lone.mean_position().iter().all(|x| x.is_nan()));
+    assert!(lone.covariance_tensor().mean_diffusivity().is_nan());
+}
+
+#[test]
+fn graph_heat_kernel_at_very_long_times() {
+    let l = DMatrix::from_row_slice(3, 3, &[1.0, -1.0, 0.0, -1.0, 2.0, -1.0, 0.0, -1.0, 1.0]);
+    for t in [1e6, 1e12, 1e18, 1e300] {
+        let k = graph_heat_kernel(&l, t, 30);
+        for v in k.iter() {
+            assert!(v.is_nan() || (v - 1.0 / 3.0).abs() < 1e-3, "t={t}: {v}");
+        }
+    }
+}

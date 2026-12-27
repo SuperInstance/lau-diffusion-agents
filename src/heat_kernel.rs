@@ -114,7 +114,9 @@ pub fn graph_heat_kernel(laplacian: &DMatrix<f64>, t: f64, n_terms: usize) -> DM
         .row_iter()
         .map(|row| row.iter().map(|x| x.abs()).sum::<f64>())
         .fold(0.0, f64::max);
-    if laplacian.ncols() != n || !scaled.iter().all(|x| x.is_finite()) || !norm.is_finite() {
+    // Each squaring doubles the rounding error: past a row sum of 1e9 the
+    // result could not be trusted, and is NaN.
+    if laplacian.ncols() != n || !scaled.iter().all(|x| x.is_finite()) || !(norm <= 1e9) {
         return DMatrix::from_element(n, laplacian.ncols(), f64::NAN);
     }
     let halvings = if norm > 0.5 {
