@@ -3,7 +3,9 @@
 use nalgebra::{DMatrix, DVector};
 
 pub fn heat_kernel_euclidean(dim: usize, t: f64, x: &DVector<f64>, y: &DVector<f64>) -> f64 {
-    assert!(t > 0.0, "Time must be positive");
+    if !(t > 0.0) || x.nrows() != y.nrows() {
+        return f64::NAN;
+    }
     let diff = x - y;
     let dist_sq = diff.iter().map(|v| v * v).sum::<f64>();
     let norm = (4.0 * std::f64::consts::PI * t).powf(-(dim as f64) / 2.0);
@@ -11,12 +13,14 @@ pub fn heat_kernel_euclidean(dim: usize, t: f64, x: &DVector<f64>, y: &DVector<f
 }
 
 pub fn heat_kernel_circle(t: f64, x: f64, y: f64, r: f64, n_terms: usize) -> f64 {
-    assert!(t > 0.0);
-    let mut sum = 0.0;
+    if !(t > 0.0 && r > 0.0) || n_terms > 1_000_000 {
+        return f64::NAN;
+    }
     let circumference = 2.0 * std::f64::consts::PI * r;
+    let around = (x - y).rem_euclid(circumference);
+    let mut sum = 0.0;
     for k in -(n_terms as i32)..=(n_terms as i32) {
-        let shift = k as f64 * circumference;
-        let d = x - y + shift;
+        let d = around + k as f64 * circumference;
         sum += (-d * d / (4.0 * t)).exp();
     }
     sum / (4.0 * std::f64::consts::PI * t).sqrt()
@@ -31,7 +35,9 @@ pub fn heat_kernel_sphere(
     r: f64,
     max_l: usize,
 ) -> f64 {
-    assert!(t > 0.0);
+    if !(t > 0.0 && r > 0.0) || max_l > 10_000 {
+        return f64::NAN;
+    }
     let cos_gamma = theta1.cos() * theta2.cos() + theta1.sin() * theta2.sin() * (phi1 - phi2).cos();
     let cos_gamma = cos_gamma.clamp(-1.0, 1.0);
     let mut sum = 0.0;
@@ -44,6 +50,9 @@ pub fn heat_kernel_sphere(
 }
 
 pub fn legendre_polynomial(l: usize, x: f64) -> f64 {
+    if l > 100_000 {
+        return f64::NAN;
+    }
     match l {
         0 => 1.0,
         1 => x,
@@ -66,6 +75,10 @@ pub fn gaussian_kernel(
     sigma_inv: &DMatrix<f64>,
     det_sigma: f64,
 ) -> f64 {
+    let n = x.nrows();
+    if mu.nrows() != n || sigma_inv.nrows() != n || sigma_inv.ncols() != n {
+        return f64::NAN;
+    }
     let diff = x - mu;
     let dim = x.nrows() as f64;
     let exponent: f64 = -0.5 * (sigma_inv * &diff).dot(&diff);
@@ -76,10 +89,12 @@ pub fn gaussian_kernel(
 pub fn heat_equation_1d(u0: &[f64], alpha: f64, dx: f64, dt: f64, n_steps: usize) -> Vec<f64> {
     let n = u0.len();
     let r = alpha * dt / (dx * dx);
-    assert!(r < 0.5, "CFL condition violated: r={} >= 0.5", r);
+    // All NaN with no interior point or an unstable step (needs 0 <= r <= 0.5).
+    if n < 3 || !(0.0..=0.5).contains(&r) {
+        return vec![f64::NAN; n];
+    }
     let mut u = u0.to_vec();
     let mut u_new = u.clone();
-
     for _ in 0..n_steps {
         for i in 1..n - 1 {
             u_new[i] = u[i] + r * (u[i + 1] - 2.0 * u[i] + u[i - 1]);
@@ -93,15 +108,29 @@ pub fn heat_equation_1d(u0: &[f64], alpha: f64, dx: f64, dt: f64, n_steps: usize
 
 pub fn graph_heat_kernel(laplacian: &DMatrix<f64>, t: f64, n_terms: usize) -> DMatrix<f64> {
     let n = laplacian.nrows();
+    let scaled = laplacian * -t;
+    // Largest row sum, to scale the matrix before the series.
+    let norm = scaled
+        .row_iter()
+        .map(|row| row.iter().map(|x| x.abs()).sum::<f64>())
+        .fold(0.0, f64::max);
+    if laplacian.ncols() != n || !scaled.iter().all(|x| x.is_finite()) || !norm.is_finite() {
+        return DMatrix::from_element(n, laplacian.ncols(), f64::NAN);
+    }
+    let halvings = if norm > 0.5 {
+        (norm / 0.5).log2().ceil() as i32
+    } else {
+        0
+    };
+    let small = scaled.scale(0.5f64.powi(halvings));
     let mut result = DMatrix::identity(n, n);
-    let mut power = laplacian.clone();
-    let mut factorial = 1.0;
-
-    for k in 1..=n_terms {
-        factorial *= k as f64;
-        let coeff = (-t).powi(k as i32) / factorial;
-        result += &power.scale(coeff);
-        power = &power * laplacian;
+    let mut term = DMatrix::identity(n, n);
+    for k in 1..=n_terms.min(30) {
+        term = (&term * &small).unscale(k as f64);
+        result += &term;
+    }
+    for _ in 0..halvings {
+        result = &result * &result;
     }
     result
 }

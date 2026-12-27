@@ -15,8 +15,8 @@ pub struct ReactionDiffusionParams {
 impl Default for ReactionDiffusionParams {
     fn default() -> Self {
         Self {
-            da: 1.0,
-            di: 0.5,
+            da: 0.16,
+            di: 0.08,
             f: 0.055,
             k: 0.062,
             dt: 1.0,
@@ -34,6 +34,8 @@ pub struct GrayScott {
 
 impl GrayScott {
     pub fn new(params: ReactionDiffusionParams, n: usize) -> Self {
+        // An empty grid for an oversize request.
+        let n = if crate::fits(n, n) { n } else { 0 };
         let u = vec![1.0; n * n];
         let v = vec![0.0; n * n];
         Self { params, n, u, v }
@@ -41,11 +43,13 @@ impl GrayScott {
 
     pub fn seed_center(&mut self, radius: usize, u_val: f64, v_val: f64) {
         let center = self.n / 2;
-        for i in (center - radius)..=(center + radius) {
-            for j in (center - radius)..=(center + radius) {
-                if i < self.n && j < self.n {
-                    self.u[i * self.n + j] = u_val;
-                    self.v[i * self.n + j] = v_val;
+        let end = center.saturating_add(radius).min(self.n.saturating_sub(1));
+        for i in center.saturating_sub(radius)..=end {
+            for j in center.saturating_sub(radius)..=end {
+                let idx = i * self.n + j;
+                if let (Some(u), Some(v)) = (self.u.get_mut(idx), self.v.get_mut(idx)) {
+                    *u = u_val;
+                    *v = v_val;
                 }
             }
         }
@@ -64,6 +68,11 @@ impl GrayScott {
     }
 
     pub fn step(&mut self) {
+        // Nothing to do if the public fields no longer describe a grid.
+        let cells = self.n.checked_mul(self.n);
+        if cells != Some(self.u.len()) || cells != Some(self.v.len()) {
+            return;
+        }
         let dt = self.params.dt;
         let f = self.params.f;
         let k = self.params.k;
@@ -107,6 +116,7 @@ pub struct FitzHughNagumo {
 }
 
 impl FitzHughNagumo {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(n: usize, a: f64, b: f64, epsilon: f64, du: f64, dv: f64, dt: f64, dx: f64) -> Self {
         Self {
             n,
@@ -117,14 +127,19 @@ impl FitzHughNagumo {
             dv,
             dt,
             dx,
-            u: vec![0.0; n],
-            v: vec![0.0; n],
+            u: vec![0.0; n.min(crate::MAX_ELEMENTS)],
+            v: vec![0.0; n.min(crate::MAX_ELEMENTS)],
         }
     }
 
-    pub fn set_initial(&mut self, u: Vec<f64>, v: Vec<f64>) {
+    /// Returns false, changing nothing, unless both have length `n`.
+    pub fn set_initial(&mut self, u: Vec<f64>, v: Vec<f64>) -> bool {
+        if u.len() != self.n || v.len() != self.n {
+            return false;
+        }
         self.u = u;
         self.v = v;
+        true
     }
 
     fn laplacian_1d(&self, field: &[f64], i: usize) -> f64 {
@@ -136,6 +151,9 @@ impl FitzHughNagumo {
     }
 
     pub fn step(&mut self) {
+        if self.u.len() != self.n || self.v.len() != self.n {
+            return;
+        }
         let mut u_new = self.u.clone();
         let mut v_new = self.v.clone();
         for i in 0..self.n {
@@ -168,6 +186,9 @@ pub fn check_turing_instability(f_u: f64, f_v: f64, g_u: f64, g_v: f64, da: f64,
 }
 
 pub fn turing_wavelength(f_u: f64, f_v: f64, g_u: f64, g_v: f64, da: f64, di: f64) -> f64 {
+    if ![f_u, f_v, g_u, g_v, da, di].iter().all(|x| x.is_finite()) {
+        return f64::NAN;
+    }
     let k_c_sq = ((di * f_u + da * g_v) / (2.0 * da * di)).max(0.0);
     if k_c_sq > 0.0 {
         2.0 * std::f64::consts::PI / k_c_sq.sqrt()

@@ -1,7 +1,6 @@
 //! Brownian motion on manifolds, Wiener process, stochastic calculus, Ito's lemma.
 
 use nalgebra::DVector;
-use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,18 +37,23 @@ pub struct BrownianPath {
 
 impl BrownianPath {
     pub fn simulate(config: &BrownianConfig, n_steps: usize) -> Self {
-        let mut rng = rand::thread_rng();
+        // Oversize requests give an empty path.
+        let n_steps = if crate::fits(n_steps, config.dimension.max(1)) {
+            n_steps
+        } else {
+            0
+        };
         let mut steps = Vec::with_capacity(n_steps);
-        let mut position = DVector::zeros(config.dimension);
+        let dimension = if n_steps == 0 { 0 } else { config.dimension };
+        let mut position = DVector::zeros(dimension);
         let sqrt_dt = config.dt.sqrt();
 
         for i in 0..n_steps {
             let t = i as f64 * config.dt;
-            let mut inc = DVector::zeros(config.dimension);
-            for j in 0..config.dimension {
-                let z: f64 = rng.gen_range(-1.0..1.0);
-                inc[j] = config.sigma * sqrt_dt * z * std::f64::consts::SQRT_2
-                    + config.drift * config.dt;
+            let mut inc = DVector::zeros(dimension);
+            for j in 0..dimension {
+                let z = crate::normal();
+                inc[j] = config.sigma * sqrt_dt * z + config.drift * config.dt;
             }
             position += &inc;
             steps.push(WienerStep {
@@ -81,6 +85,9 @@ pub fn ito_lemma(f_value: f64, f_t: f64, f_w: f64, f_ww: f64, dt: f64, dw: f64) 
 }
 
 pub fn ito_integral(f_values: &[f64], increments: &[f64]) -> f64 {
+    if f_values.len() != increments.len() {
+        return f64::NAN;
+    }
     f_values
         .iter()
         .zip(increments.iter())
@@ -98,16 +105,16 @@ pub struct GeometricBrownian {
 
 impl GeometricBrownian {
     pub fn simulate(s0: f64, mu: f64, sigma: f64, dt: f64, n_steps: usize) -> Self {
-        let mut rng = rand::thread_rng();
+        let n_steps = n_steps.min(crate::MAX_ELEMENTS);
         let mut path = Vec::with_capacity(n_steps + 1);
         let mut s = s0;
         path.push((0.0, s));
         let sqrt_dt = dt.sqrt();
 
         for i in 1..=n_steps {
-            let z: f64 = rng.gen_range(-1.0..1.0);
-            let dw = z * sqrt_dt * std::f64::consts::SQRT_2;
-            s = s * ((mu - 0.5 * sigma * sigma) * dt + sigma * dw).exp();
+            let z = crate::normal();
+            let dw = z * sqrt_dt;
+            s *= ((mu - 0.5 * sigma * sigma) * dt + sigma * dw).exp();
             path.push((i as f64 * dt, s));
         }
         GeometricBrownian {
@@ -129,15 +136,15 @@ pub struct OrnsteinUhlenbeck {
 
 impl OrnsteinUhlenbeck {
     pub fn simulate(x0: f64, theta: f64, mu: f64, sigma: f64, dt: f64, n_steps: usize) -> Self {
-        let mut rng = rand::thread_rng();
+        let n_steps = n_steps.min(crate::MAX_ELEMENTS);
         let mut path = Vec::with_capacity(n_steps + 1);
         let mut x = x0;
         path.push((0.0, x));
         let sqrt_dt = dt.sqrt();
 
         for i in 1..=n_steps {
-            let z: f64 = rng.gen_range(-1.0..1.0);
-            let dw = z * sqrt_dt * std::f64::consts::SQRT_2;
+            let z = crate::normal();
+            let dw = z * sqrt_dt;
             x = x + theta * (mu - x) * dt + sigma * dw;
             path.push((i as f64 * dt, x));
         }
@@ -150,7 +157,11 @@ impl OrnsteinUhlenbeck {
     }
 
     pub fn stationary_variance(&self) -> f64 {
-        self.sigma * self.sigma / (2.0 * self.theta)
+        if self.theta > 0.0 {
+            self.sigma * self.sigma / (2.0 * self.theta)
+        } else {
+            f64::NAN
+        }
     }
 }
 
@@ -162,23 +173,30 @@ pub fn reflecting_brownian(
     lower: f64,
     upper: f64,
 ) -> Vec<(f64, f64)> {
-    let mut rng = rand::thread_rng();
-    let mut path = Vec::with_capacity(n_steps + 1);
-    let mut x = x0;
-    let sqrt_dt = dt.sqrt();
-    path.push((0.0, x));
-
-    for i in 1..=n_steps {
-        let z: f64 = rng.gen_range(-1.0..1.0);
-        x += sigma * z * sqrt_dt * std::f64::consts::SQRT_2;
-        while x < lower || x > upper {
-            if x < lower {
-                x = 2.0 * lower - x;
-            }
-            if x > upper {
-                x = 2.0 * upper - x;
-            }
+    // An empty path when the interval or the inputs are unusable.
+    if !(lower < upper && x0.is_finite() && sigma.is_finite() && dt.is_finite() && dt >= 0.0)
+        || n_steps > crate::MAX_ELEMENTS
+    {
+        return Vec::new();
+    }
+    let width = upper - lower;
+    let fold = |x: f64| {
+        if x >= lower && x <= upper {
+            x
+        } else if width.is_finite() {
+            let y = (x - lower).rem_euclid(2.0 * width);
+            (lower + if y > width { 2.0 * width - y } else { y }).clamp(lower, upper)
+        } else if x < lower {
+            2.0 * lower - x
+        } else {
+            2.0 * upper - x
         }
+    };
+    let mut path = Vec::with_capacity(n_steps + 1);
+    let mut x = fold(x0);
+    path.push((0.0, x));
+    for i in 1..=n_steps {
+        x = fold(x + sigma * crate::normal() * dt.sqrt());
         path.push((i as f64 * dt, x));
     }
     path

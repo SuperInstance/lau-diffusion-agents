@@ -1,6 +1,8 @@
 [package]
 name = "lau-diffusion-agents"
-version = "0.1.0"
+version = "0.2.0"
+repository = "https://github.com/SuperInstance/lau-diffusion-agents"
+exclude = ["AGENT.md", "memory/"]
 edition = "2021"
 description = "Diffusion processes on agent interaction manifolds"
 license = "MIT"

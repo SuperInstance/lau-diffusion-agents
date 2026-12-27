@@ -5,7 +5,6 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::anisotropic::DiffusionTensor;
-use crate::brownian::BrownianConfig;
 use crate::fokker_planck::DriftDiffusionDecomposition;
 use crate::fractional::LevyFlight;
 use crate::langevin::{HMCConfig, HMCResult, PotentialEnergy};
@@ -48,7 +47,13 @@ pub struct AgentDiffusion {
 
 impl AgentDiffusion {
     pub fn new(config: AgentDiffusionConfig) -> Self {
-        let positions = vec![vec![0.0; config.dimension]; config.n_agents];
+        // No agents for an oversize request.
+        let n = if crate::fits(config.n_agents, config.dimension.max(1)) {
+            config.n_agents
+        } else {
+            0
+        };
+        let positions = vec![vec![0.0; if n == 0 { 0 } else { config.dimension }]; n];
         Self {
             config,
             state: AgentState {
@@ -59,44 +64,55 @@ impl AgentDiffusion {
     }
 
     pub fn new_random(config: AgentDiffusionConfig, spread: f64) -> Self {
+        let mut this = Self::new(config);
         let mut rng = rand::thread_rng();
-        let positions = (0..config.n_agents)
-            .map(|_| {
-                (0..config.dimension)
-                    .map(|_| rng.gen_range(-spread..spread))
-                    .collect()
-            })
-            .collect();
-        Self {
-            config,
-            state: AgentState {
-                positions,
-                time: 0.0,
-            },
+        for value in this.state.positions.iter_mut().flatten() {
+            *value = if spread > 0.0 && spread.is_finite() {
+                rng.gen_range(-spread..spread)
+            } else if spread == 0.0 {
+                0.0
+            } else {
+                f64::NAN
+            };
         }
+        this
     }
 
     pub fn brownian_step(&mut self) {
-        let mut rng = rand::thread_rng();
-        let sqrt_dt = self.config.dt.sqrt();
-        for pos in &mut self.state.positions {
-            for j in 0..self.config.dimension {
-                let z: f64 = rng.gen_range(-1.0..1.0);
-                pos[j] += self.config.drift_coeff * self.config.dt
-                    + self.config.diffusion_coeff * sqrt_dt * z * std::f64::consts::SQRT_2;
-            }
+        // Standard deviation sqrt(2 D dt), matching the heat kernel.
+        let size = (2.0 * self.config.diffusion_coeff * self.config.dt).sqrt();
+        let drift = self.config.drift_coeff * self.config.dt;
+        for value in self.state.positions.iter_mut().flatten() {
+            *value += drift + size * crate::normal();
         }
         self.state.time += self.config.dt;
     }
 
-    pub fn run_brownian(&mut self) {
-        let n_steps = (self.config.total_time / self.config.dt) as usize;
-        for _ in 0..n_steps {
+    /// Returns false, moving nothing, when the step count is not usable or
+    /// the run is too large.
+    pub fn run_brownian(&mut self) -> bool {
+        let exact = self.config.total_time / self.config.dt;
+        // 0.3 / 0.1 is 2.999..., which is three steps.
+        let steps = if (exact - exact.round()).abs() < 1e-9 {
+            exact.round()
+        } else {
+            exact.floor()
+        };
+        let cells = self.state.positions.len().max(1) as f64 * self.config.dimension.max(1) as f64;
+        if !(self.config.dt > 0.0 && steps >= 0.0 && steps * cells <= 1e9) {
+            return false;
+        }
+        for _ in 0..steps as usize {
             self.brownian_step();
         }
+        true
     }
 
     pub fn heat_kernel(&self, i: usize, j: usize, t: f64) -> f64 {
+        let held = self.state.positions.len();
+        if i >= held || j >= held || !(t > 0.0) {
+            return f64::NAN;
+        }
         let dim = self.config.dimension;
         let dist_sq: f64 = self.state.positions[i]
             .iter()
@@ -114,7 +130,10 @@ impl AgentDiffusion {
         trajectories
             .iter()
             .map(|traj| {
-                let obs: Vec<f64> = traj.iter().map(|p| p[0]).collect();
+                let obs: Vec<f64> = traj
+                    .iter()
+                    .map(|p| p.first().copied().unwrap_or(f64::NAN))
+                    .collect();
                 DriftDiffusionDecomposition::estimate(&obs, self.config.dt)
             })
             .collect()
@@ -148,14 +167,14 @@ impl AgentDiffusion {
         n_bins: usize,
         range: (f64, f64),
     ) -> DiscreteDistribution {
+        // Agents outside the range are not counted.
+        let n_bins = n_bins.min(crate::MAX_ELEMENTS);
         let bin_width = (range.1 - range.0) / n_bins as f64;
         let mut counts = vec![0.0; n_bins];
-        for pos in &self.state.positions {
-            if dim < pos.len() {
-                let idx = ((pos[dim] - range.0) / bin_width).floor() as usize;
-                if idx < n_bins {
-                    counts[idx] += 1.0;
-                }
+        for &x in self.state.positions.iter().filter_map(|p| p.get(dim)) {
+            if x >= range.0 && x <= range.1 && bin_width > 0.0 {
+                let idx = ((x - range.0) / bin_width).floor() as usize;
+                counts[idx.min(n_bins - 1)] += 1.0;
             }
         }
         let support: Vec<f64> = (0..n_bins)
@@ -170,7 +189,7 @@ impl AgentDiffusion {
         let mut mean = nalgebra::Vector3::zeros();
         for pos in &self.state.positions {
             for d in 0..dim {
-                mean[d] += pos[d];
+                mean[d] += pos.get(d).copied().unwrap_or(f64::NAN);
             }
         }
         mean /= n;
@@ -178,7 +197,8 @@ impl AgentDiffusion {
         for pos in &self.state.positions {
             for i in 0..dim {
                 for j in 0..dim {
-                    cov[(i, j)] += (pos[i] - mean[i]) * (pos[j] - mean[j]);
+                    let at = |d: usize| pos.get(d).copied().unwrap_or(f64::NAN);
+                    cov[(i, j)] += (at(i) - mean[i]) * (at(j) - mean[j]);
                 }
             }
         }
@@ -193,8 +213,8 @@ impl AgentDiffusion {
         }
         let mut mean = vec![0.0; self.config.dimension];
         for pos in &self.state.positions {
-            for (i, &v) in pos.iter().enumerate() {
-                mean[i] += v;
+            for (m, &v) in mean.iter_mut().zip(pos) {
+                *m += v;
             }
         }
         for m in &mut mean {

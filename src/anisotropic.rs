@@ -29,13 +29,14 @@ impl DiffusionTensor {
     }
 
     pub fn fractional_anisotropy(&self) -> f64 {
-        let eig = self.tensor.symmetric_eigen();
-        let vals = eig.eigenvalues;
+        let Some(vals) = self.eigenvalues() else {
+            return f64::NAN;
+        };
         let mean = (vals[0] + vals[1] + vals[2]) / 3.0;
         let numerator =
             (vals[0] - mean).powi(2) + (vals[1] - mean).powi(2) + (vals[2] - mean).powi(2);
         let denominator = vals[0].powi(2) + vals[1].powi(2) + vals[2].powi(2);
-        if denominator < 1e-15 {
+        if denominator == 0.0 {
             return 0.0;
         }
         (3.0 / 2.0 * numerator / denominator).sqrt()
@@ -46,32 +47,25 @@ impl DiffusionTensor {
     }
 
     pub fn radial_diffusivity(&self) -> f64 {
-        let eig = self.tensor.symmetric_eigen();
-        let vals = eig.eigenvalues;
-        let max_idx = if vals[0] >= vals[1] && vals[0] >= vals[2] {
-            0
-        } else if vals[1] >= vals[2] {
-            1
-        } else {
-            2
+        // Mean of the two smaller eigenvalues.
+        let Some(mut vals) = self.eigenvalues() else {
+            return f64::NAN;
         };
-        let mut sum = 0.0;
-        let mut count = 0;
-        for i in 0..3 {
-            if i != max_idx {
-                sum += vals[i];
-                count += 1;
-            }
+        vals.sort_by(f64::total_cmp);
+        (vals[0] + vals[1]) / 2.0
+    }
+
+    /// Eigenvalues of the symmetric tensor, if it is finite.
+    fn eigenvalues(&self) -> Option<[f64; 3]> {
+        if !self.tensor.iter().all(|x| x.is_finite()) {
+            return None;
         }
-        if count > 0 {
-            sum / count as f64
-        } else {
-            0.0
-        }
+        let eig = self.tensor.try_symmetric_eigen(f64::EPSILON, 1000)?;
+        Some([eig.eigenvalues[0], eig.eigenvalues[1], eig.eigenvalues[2]])
     }
 
     pub fn apply(&self, gradient: &Vector3<f64>) -> Vector3<f64> {
-        &self.tensor * gradient
+        self.tensor * gradient
     }
 
     pub fn trace(&self) -> f64 {
@@ -91,20 +85,27 @@ impl AnisotropicDiffusion2D {
         Self { n_x, n_y, dx, dy }
     }
 
+    fn holds(&self, len: usize) -> bool {
+        self.n_x >= 3 && self.n_y >= 3 && self.n_x.checked_mul(self.n_y) == Some(len)
+    }
+
     pub fn step_perona_malik(&self, u: &[f64], dt: f64, kappa: f64) -> Vec<f64> {
-        let nx = self.n_x;
         let ny = self.n_y;
+        // All NaN when the field does not match the grid.
+        if !self.holds(u.len()) || !(kappa > 0.0) {
+            return vec![f64::NAN; u.len()];
+        }
+        // What flows out of one cell flows into its neighbour.
+        let flux = |d: f64, h: f64| (d / h) / (1.0 + (d / h / kappa).powi(2)) / h;
         let mut u_new = u.to_vec();
-        for i in 1..nx - 1 {
+        for i in 1..self.n_x - 1 {
             for j in 1..ny - 1 {
                 let idx = i * ny + j;
-                let grad_x = (u[idx + ny] - u[idx - ny]) / (2.0 * self.dx);
-                let grad_y = (u[idx + 1] - u[idx - 1]) / (2.0 * self.dy);
-                let grad_sq = grad_x * grad_x + grad_y * grad_y;
-                let g = 1.0 / (1.0 + grad_sq / (kappa * kappa));
-                let laplacian_x = (u[idx + ny] - 2.0 * u[idx] + u[idx - ny]) / (self.dx * self.dx);
-                let laplacian_y = (u[idx + 1] - 2.0 * u[idx] + u[idx - 1]) / (self.dy * self.dy);
-                u_new[idx] = u[idx] + dt * g * (laplacian_x + laplacian_y);
+                let along_x =
+                    flux(u[idx + ny] - u[idx], self.dx) + flux(u[idx - ny] - u[idx], self.dx);
+                let along_y =
+                    flux(u[idx + 1] - u[idx], self.dy) + flux(u[idx - 1] - u[idx], self.dy);
+                u_new[idx] = u[idx] + dt * (along_x + along_y);
             }
         }
         u_new
@@ -126,22 +127,29 @@ impl AnisotropicDiffusion2D {
         dyy: &[f64],
         dt: f64,
     ) -> Vec<f64> {
-        let nx = self.n_x;
         let ny = self.n_y;
+        let n = u.len();
+        if !self.holds(n) || dxx.len() != n || dxy.len() != n || dyy.len() != n {
+            return vec![f64::NAN; n];
+        }
+        let (dx, dy) = (self.dx, self.dy);
         let mut u_new = u.to_vec();
-        for i in 1..nx - 1 {
+        for i in 1..self.n_x - 1 {
             for j in 1..ny - 1 {
-                let idx = i * ny + j;
-                let ux = (u[idx + ny] - u[idx - ny]) / (2.0 * self.dx);
-                let uy = (u[idx + 1] - u[idx - 1]) / (2.0 * self.dy);
-                let div_x = (dxx[idx + ny] * ux + dxy[idx + ny] * uy
-                    - dxx[idx - ny] * ux
-                    - dxy[idx - ny] * uy)
-                    / (2.0 * self.dx);
-                let div_y =
-                    (dxy[idx + 1] * ux + dyy[idx + 1] * uy - dxy[idx - 1] * ux - dyy[idx - 1] * uy)
-                        / (2.0 * self.dy);
-                u_new[idx] = u[idx] + dt * (div_x + div_y);
+                let c = i * ny + j;
+                let (e, w, no, so) = (c + ny, c - ny, c + 1, c - 1);
+                // Diagonal terms from fluxes half way between cells.
+                let flux_x = (dxx[e] + dxx[c]) * (u[e] - u[c]) - (dxx[c] + dxx[w]) * (u[c] - u[w]);
+                let flux_y =
+                    (dyy[no] + dyy[c]) * (u[no] - u[c]) - (dyy[c] + dyy[so]) * (u[c] - u[so]);
+                // Mixed terms: d/dx(Dxy du/dy) + d/dy(Dxy du/dx).
+                let mixed = dxy[e] * (u[e + 1] - u[e - 1]) - dxy[w] * (u[w + 1] - u[w - 1])
+                    + dxy[no] * (u[no + ny] - u[no - ny])
+                    - dxy[so] * (u[so + ny] - u[so - ny]);
+                u_new[c] = u[c]
+                    + dt * (flux_x / (2.0 * dx * dx)
+                        + flux_y / (2.0 * dy * dy)
+                        + mixed / (4.0 * dx * dy));
             }
         }
         u_new
@@ -155,6 +163,11 @@ pub fn structure_tensor(
     dx: f64,
     dy: f64,
 ) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let n = u.len();
+    if nx < 3 || ny < 3 || nx.checked_mul(ny) != Some(n) {
+        let nan = vec![f64::NAN; n];
+        return (nan.clone(), nan.clone(), nan);
+    }
     let mut dxx = vec![0.0; nx * ny];
     let mut dxy = vec![0.0; nx * ny];
     let mut dyy = vec![0.0; nx * ny];

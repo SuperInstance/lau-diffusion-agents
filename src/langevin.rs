@@ -48,9 +48,15 @@ impl QuadraticPotential {
 
 impl PotentialEnergy for QuadraticPotential {
     fn value(&self, x: &DVector<f64>) -> f64 {
+        if self.a.ncols() != x.nrows() || self.a.nrows() != x.nrows() {
+            return f64::NAN;
+        }
         0.5 * (&self.a * x).dot(x)
     }
     fn gradient(&self, x: &DVector<f64>) -> DVector<f64> {
+        if self.a.ncols() != x.nrows() || self.a.nrows() != x.nrows() {
+            return DVector::from_element(x.nrows(), f64::NAN);
+        }
         &self.a * x
     }
 }
@@ -78,19 +84,25 @@ pub fn overdamped_langevin(
     x0: &DVector<f64>,
     potential: &dyn PotentialEnergy,
 ) -> LangevinResult {
-    let mut rng = rand::thread_rng();
+    // An empty result when x0 does not match the configuration or it is oversize.
+    let n_steps =
+        if x0.nrows() == config.dimension && crate::fits(config.n_steps, x0.nrows().max(1)) {
+            config.n_steps
+        } else {
+            0
+        };
     let mut x = x0.clone();
-    let mut trajectory = Vec::with_capacity(config.n_steps);
-    let mut energies = Vec::with_capacity(config.n_steps);
+    let mut trajectory = Vec::with_capacity(n_steps);
+    let mut energies = Vec::with_capacity(n_steps);
     let noise_scale = (2.0 * config.temperature * config.dt / config.friction).sqrt();
 
-    for _ in 0..config.n_steps {
+    for _ in 0..n_steps {
         let grad = potential.gradient(&x);
         let drift = -grad / config.friction * config.dt;
         let mut noise = DVector::zeros(config.dimension);
         for j in 0..config.dimension {
-            let z: f64 = rng.gen_range(-1.0..1.0);
-            noise[j] = noise_scale * z * std::f64::consts::SQRT_2;
+            let z = crate::normal();
+            noise[j] = noise_scale * z;
         }
         x += drift + noise;
         trajectory.push(x.clone());
@@ -109,19 +121,26 @@ pub fn underdamped_langevin(
     v0: &DVector<f64>,
     potential: &dyn PotentialEnergy,
 ) -> (Vec<DVector<f64>>, Vec<DVector<f64>>) {
-    let mut rng = rand::thread_rng();
     let mut x = x0.clone();
     let mut v = v0.clone();
-    let mut positions = Vec::with_capacity(config.n_steps);
-    let mut velocities = Vec::with_capacity(config.n_steps);
+    let n_steps = if x0.nrows() == config.dimension
+        && v0.nrows() == config.dimension
+        && crate::fits(config.n_steps, x0.nrows().max(1))
+    {
+        config.n_steps
+    } else {
+        0
+    };
+    let mut positions = Vec::with_capacity(n_steps);
+    let mut velocities = Vec::with_capacity(n_steps);
     let noise_scale = (2.0 * config.friction * config.temperature * config.dt).sqrt();
 
-    for _ in 0..config.n_steps {
+    for _ in 0..n_steps {
         let grad = potential.gradient(&x);
         let mut noise = DVector::zeros(config.dimension);
         for j in 0..config.dimension {
-            let z: f64 = rng.gen_range(-1.0..1.0);
-            noise[j] = noise_scale * z * std::f64::consts::SQRT_2;
+            let z = crate::normal();
+            noise[j] = noise_scale * z;
         }
         v += (-&grad - &v.scale(config.friction)) * config.dt + noise;
         x += &v * config.dt;
@@ -166,15 +185,24 @@ pub fn hmc_sample(
 ) -> HMCResult {
     let mut rng = rand::thread_rng();
     let mut x = x0.clone();
-    let mut samples = Vec::with_capacity(config.n_samples);
+    // No samples (acceptance rate NaN) for unusable input.
+    let n_samples = if x0.nrows() == config.dimension
+        && config.temperature > 0.0
+        && crate::fits(config.n_samples, x0.nrows().max(1))
+    {
+        config.n_samples
+    } else {
+        0
+    };
+    let mut samples = Vec::with_capacity(n_samples);
     let mut accepted = 0usize;
     let mut hamiltonians = Vec::new();
 
-    for _ in 0..config.n_samples {
+    for _ in 0..n_samples {
         let mut p = DVector::zeros(config.dimension);
         for j in 0..config.dimension {
-            let z: f64 = rng.gen_range(-1.0..1.0);
-            p[j] = z * (config.temperature).sqrt() * std::f64::consts::SQRT_2;
+            let z = crate::normal();
+            p[j] = z * (config.temperature).sqrt();
         }
         let current_h = potential.value(&x) + 0.5 * p.dot(&p);
         let mut x_new = x.clone();
@@ -198,16 +226,16 @@ pub fn hmc_sample(
     }
     HMCResult {
         samples,
-        acceptance_rate: accepted as f64 / config.n_samples as f64,
+        acceptance_rate: accepted as f64 / n_samples as f64,
         hamiltonians,
     }
 }
 
 pub fn kinetic_temperature(velocities: &[DVector<f64>]) -> f64 {
-    if velocities.is_empty() {
-        return 0.0;
+    let dim = velocities.first().map_or(0, |v| v.nrows());
+    if dim == 0 || velocities.iter().any(|v| v.nrows() != dim) {
+        return f64::NAN;
     }
-    let dim = velocities[0].nrows();
     let ke: f64 = velocities.iter().map(|v| v.dot(v) / 2.0).sum::<f64>() / velocities.len() as f64;
     ke / (dim as f64 / 2.0)
 }
@@ -314,7 +342,7 @@ mod tests {
     #[test]
     fn test_kinetic_temperature_empty() {
         let t = kinetic_temperature(&[]);
-        assert_relative_eq!(t, 0.0);
+        assert!(t.is_nan());
     }
 
     #[test]
