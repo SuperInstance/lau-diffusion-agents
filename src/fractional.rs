@@ -1,8 +1,8 @@
 //! Fractional diffusion (anomalous), Levy flights, alpha-stable distributions.
 
 use nalgebra::DVector;
-use serde::{Serialize, Deserialize};
 use rand::Rng;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StableParams {
@@ -13,7 +13,14 @@ pub struct StableParams {
 }
 
 impl Default for StableParams {
-    fn default() -> Self { Self { alpha: 2.0, beta: 0.0, scale: 1.0, location: 0.0 } }
+    fn default() -> Self {
+        Self {
+            alpha: 2.0,
+            beta: 0.0,
+            scale: 1.0,
+            location: 0.0,
+        }
+    }
 }
 
 pub fn stable_random(params: &StableParams) -> f64 {
@@ -25,8 +32,11 @@ pub fn stable_random(params: &StableParams) -> f64 {
     let u: f64 = rng.gen_range(-std::f64::consts::FRAC_PI_2..std::f64::consts::FRAC_PI_2);
     let w: f64 = -rng.gen_range(0.01..1.0_f64).ln();
     let alpha = params.alpha;
-    let zeta = if params.beta.abs() < 1e-10 { 0.0 }
-        else { params.beta * (std::f64::consts::FRAC_PI_2 * alpha / 2.0).tan() };
+    let zeta = if params.beta.abs() < 1e-10 {
+        0.0
+    } else {
+        params.beta * (std::f64::consts::FRAC_PI_2 * alpha / 2.0).tan()
+    };
     let term1 = (1.0 + zeta * zeta).powf(1.0 / (2.0 * alpha));
     let term2 = (u + zeta).sin();
     let cos_u = (u + zeta).cos().max(1e-15);
@@ -48,7 +58,12 @@ pub struct LevyFlight {
 
 impl LevyFlight {
     pub fn simulate(dimension: usize, alpha: f64, n_steps: usize, scale: f64) -> Self {
-        let params = StableParams { alpha, beta: 0.0, scale, location: 0.0 };
+        let params = StableParams {
+            alpha,
+            beta: 0.0,
+            scale,
+            location: 0.0,
+        };
         let mut rng = rand::thread_rng();
         let mut positions = Vec::with_capacity(n_steps + 1);
         let mut step_sizes = Vec::with_capacity(n_steps);
@@ -70,16 +85,29 @@ impl LevyFlight {
             pos += &direction;
             positions.push(pos.clone());
         }
-        LevyFlight { alpha, positions, step_sizes }
+        LevyFlight {
+            alpha,
+            positions,
+            step_sizes,
+        }
     }
 
     pub fn mean_square_displacement(&self) -> Vec<f64> {
         let origin = &self.positions[0];
-        self.positions.iter().map(|p| { let d = p - origin; d.iter().map(|x| x * x).sum::<f64>() }).collect()
+        self.positions
+            .iter()
+            .map(|p| {
+                let d = p - origin;
+                d.iter().map(|x| x * x).sum::<f64>()
+            })
+            .collect()
     }
 }
 
-pub struct FractionalDiffusion1D { pub n_points: usize, pub alpha: f64 }
+pub struct FractionalDiffusion1D {
+    pub n_points: usize,
+    pub alpha: f64,
+}
 
 impl FractionalDiffusion1D {
     pub fn new(n_points: usize, alpha: f64) -> Self {
@@ -106,7 +134,9 @@ impl FractionalDiffusion1D {
             let mut u_new = u.clone();
             for i in 1..n - 1 {
                 let mut sum = 0.0;
-                for k in 0..=i { sum += coeffs[k] * u[i - k]; }
+                for k in 0..=i {
+                    sum += coeffs[k] * u[i - k];
+                }
                 u_new[i] = u[i] - r * sum;
                 u_new[i] = u_new[i].max(0.0);
             }
@@ -125,7 +155,9 @@ pub fn stable_characteristic_function(t: f64, params: &StableParams) -> num_comp
 }
 
 pub fn anomalous_exponent(msd: &[f64], dt: f64) -> f64 {
-    if msd.len() < 3 { return 1.0; }
+    if msd.len() < 3 {
+        return 1.0;
+    }
     let n = msd.len();
     let log_t: Vec<f64> = (0..n).map(|i| ((i as f64 * dt).max(1e-10)).ln()).collect();
     let log_msd: Vec<f64> = msd.iter().map(|&m| m.max(1e-10).ln()).collect();
@@ -151,7 +183,10 @@ mod tests {
 
     #[test]
     fn test_stable_gaussian() {
-        let params = StableParams { alpha: 2.0, ..Default::default() };
+        let params = StableParams {
+            alpha: 2.0,
+            ..Default::default()
+        };
         let samples = stable_samples(&params, 1000);
         assert_eq!(samples.len(), 1000);
         let mean = samples.iter().sum::<f64>() / 1000.0;
@@ -160,7 +195,12 @@ mod tests {
 
     #[test]
     fn test_stable_heavy_tail() {
-        let params = StableParams { alpha: 1.5, beta: 0.0, scale: 1.0, location: 0.0 };
+        let params = StableParams {
+            alpha: 1.5,
+            beta: 0.0,
+            scale: 1.0,
+            location: 0.0,
+        };
         let samples = stable_samples(&params, 1000);
         let max_abs = samples.iter().map(|x| x.abs()).fold(0.0_f64, f64::max);
         assert!(max_abs > 1.0, "Expected heavy tails, max_abs={}", max_abs);
@@ -192,10 +232,12 @@ mod tests {
     #[test]
     fn test_fractional_diffusion_solve() {
         let fd = FractionalDiffusion1D::new(50, 1.5);
-        let u0: Vec<f64> = (0..50).map(|i| {
-            let x = i as f64 / 49.0;
-            (-((x - 0.5) * 10.0).powi(2)).exp()
-        }).collect();
+        let u0: Vec<f64> = (0..50)
+            .map(|i| {
+                let x = i as f64 / 49.0;
+                (-((x - 0.5) * 10.0).powi(2)).exp()
+            })
+            .collect();
         let result = fd.solve(&u0, 0.02, 0.0001, 10);
         assert_eq!(result.len(), 50);
         assert!(result.iter().all(|&v| v >= 0.0));
@@ -203,7 +245,10 @@ mod tests {
 
     #[test]
     fn test_characteristic_function_magnitude() {
-        let params = StableParams { alpha: 2.0, ..Default::default() };
+        let params = StableParams {
+            alpha: 2.0,
+            ..Default::default()
+        };
         let phi = stable_characteristic_function(0.0, &params);
         assert_relative_eq!(phi.norm(), 1.0, epsilon = 1e-10);
     }

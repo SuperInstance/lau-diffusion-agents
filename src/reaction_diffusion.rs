@@ -1,6 +1,6 @@
 //! Turing patterns in agent fleets, activator-inhibitor dynamics.
 
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReactionDiffusionParams {
@@ -14,7 +14,14 @@ pub struct ReactionDiffusionParams {
 
 impl Default for ReactionDiffusionParams {
     fn default() -> Self {
-        Self { da: 1.0, di: 0.5, f: 0.055, k: 0.062, dt: 1.0, dx: 1.0 }
+        Self {
+            da: 1.0,
+            di: 0.5,
+            f: 0.055,
+            k: 0.062,
+            dt: 1.0,
+            dx: 1.0,
+        }
     }
 }
 
@@ -52,7 +59,8 @@ impl GrayScott {
         let jp = if j + 1 < n { j + 1 } else { j };
         let jm = if j > 0 { j - 1 } else { 0 };
         (field[ip * n + j] + field[im * n + j] + field[i * n + jp] + field[i * n + jm]
-            - 4.0 * field[i * n + j]) / dx2
+            - 4.0 * field[i * n + j])
+            / dx2
     }
 
     pub fn step(&mut self) {
@@ -79,23 +87,45 @@ impl GrayScott {
     }
 
     pub fn evolve(&mut self, n_steps: usize) {
-        for _ in 0..n_steps { self.step(); }
+        for _ in 0..n_steps {
+            self.step();
+        }
     }
 }
 
 pub struct FitzHughNagumo {
     pub n: usize,
-    pub a: f64, pub b: f64, pub epsilon: f64,
-    pub du: f64, pub dv: f64, pub dt: f64, pub dx: f64,
-    pub u: Vec<f64>, pub v: Vec<f64>,
+    pub a: f64,
+    pub b: f64,
+    pub epsilon: f64,
+    pub du: f64,
+    pub dv: f64,
+    pub dt: f64,
+    pub dx: f64,
+    pub u: Vec<f64>,
+    pub v: Vec<f64>,
 }
 
 impl FitzHughNagumo {
     pub fn new(n: usize, a: f64, b: f64, epsilon: f64, du: f64, dv: f64, dt: f64, dx: f64) -> Self {
-        Self { n, a, b, epsilon, du, dv, dt, dx, u: vec![0.0; n], v: vec![0.0; n] }
+        Self {
+            n,
+            a,
+            b,
+            epsilon,
+            du,
+            dv,
+            dt,
+            dx,
+            u: vec![0.0; n],
+            v: vec![0.0; n],
+        }
     }
 
-    pub fn set_initial(&mut self, u: Vec<f64>, v: Vec<f64>) { self.u = u; self.v = v; }
+    pub fn set_initial(&mut self, u: Vec<f64>, v: Vec<f64>) {
+        self.u = u;
+        self.v = v;
+    }
 
     fn laplacian_1d(&self, field: &[f64], i: usize) -> f64 {
         let n = self.n;
@@ -109,28 +139,41 @@ impl FitzHughNagumo {
         let mut u_new = self.u.clone();
         let mut v_new = self.v.clone();
         for i in 0..self.n {
-            let u = self.u[i]; let v = self.v[i];
-            u_new[i] = u + self.dt * (u - u.powi(3) / 3.0 - v + self.du * self.laplacian_1d(&self.u, i));
-            v_new[i] = v + self.dt * self.epsilon * (u + self.a - self.b * v + self.dv * self.laplacian_1d(&self.v, i));
+            let u = self.u[i];
+            let v = self.v[i];
+            u_new[i] =
+                u + self.dt * (u - u.powi(3) / 3.0 - v + self.du * self.laplacian_1d(&self.u, i));
+            v_new[i] = v + self.dt
+                * self.epsilon
+                * (u + self.a - self.b * v + self.dv * self.laplacian_1d(&self.v, i));
         }
-        self.u = u_new; self.v = v_new;
+        self.u = u_new;
+        self.v = v_new;
     }
 
-    pub fn evolve(&mut self, n_steps: usize) { for _ in 0..n_steps { self.step(); } }
+    pub fn evolve(&mut self, n_steps: usize) {
+        for _ in 0..n_steps {
+            self.step();
+        }
+    }
 }
 
 pub fn check_turing_instability(f_u: f64, f_v: f64, g_u: f64, g_v: f64, da: f64, di: f64) -> bool {
     let trace = f_u + g_v;
     let det = f_u * g_v - f_v * g_u;
     let stable_no_diff = trace < 0.0 && det > 0.0;
-    let turing = da * g_v + di * f_u > 0.0 &&
-        (da * g_v + di * f_u).powi(2) - 4.0 * da * di * det > 0.0;
+    let turing =
+        da * g_v + di * f_u > 0.0 && (da * g_v + di * f_u).powi(2) - 4.0 * da * di * det > 0.0;
     stable_no_diff && turing
 }
 
 pub fn turing_wavelength(f_u: f64, f_v: f64, g_u: f64, g_v: f64, da: f64, di: f64) -> f64 {
     let k_c_sq = ((di * f_u + da * g_v) / (2.0 * da * di)).max(0.0);
-    if k_c_sq > 0.0 { 2.0 * std::f64::consts::PI / k_c_sq.sqrt() } else { f64::INFINITY }
+    if k_c_sq > 0.0 {
+        2.0 * std::f64::consts::PI / k_c_sq.sqrt()
+    } else {
+        f64::INFINITY
+    }
 }
 
 #[cfg(test)]
@@ -164,7 +207,10 @@ mod tests {
 
     #[test]
     fn test_gray_scott_evolve() {
-        let params = ReactionDiffusionParams { dt: 0.5, ..Default::default() };
+        let params = ReactionDiffusionParams {
+            dt: 0.5,
+            ..Default::default()
+        };
         let mut gs = GrayScott::new(params, 10);
         gs.seed_center(2, 0.5, 0.25);
         gs.evolve(10);

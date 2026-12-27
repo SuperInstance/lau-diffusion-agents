@@ -1,7 +1,7 @@
 //! Spectral decomposition of diffusion operators, eigenfunction expansion.
 
 use nalgebra::{DMatrix, DVector};
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpectralDecomposition {
@@ -12,8 +12,15 @@ pub struct SpectralDecomposition {
 impl SpectralDecomposition {
     pub fn decompose(matrix: &DMatrix<f64>) -> Result<Self, String> {
         let n = matrix.nrows();
-        if n != matrix.ncols() { return Err("Matrix must be square".into()); }
-        if n == 0 { return Ok(Self { eigenvalues: vec![], eigenvectors: DMatrix::zeros(0, 0) }); }
+        if n != matrix.ncols() {
+            return Err("Matrix must be square".into());
+        }
+        if n == 0 {
+            return Ok(Self {
+                eigenvalues: vec![],
+                eigenvectors: DMatrix::zeros(0, 0),
+            });
+        }
         let eig = matrix.clone().symmetric_eigen();
         Ok(Self {
             eigenvalues: eig.eigenvalues.iter().copied().collect(),
@@ -23,7 +30,9 @@ impl SpectralDecomposition {
 
     pub fn reconstruct(&self) -> DMatrix<f64> {
         let n = self.eigenvalues.len();
-        if n == 0 { return DMatrix::zeros(0, 0); }
+        if n == 0 {
+            return DMatrix::zeros(0, 0);
+        }
         let mut result = DMatrix::zeros(n, n);
         for k in 0..n {
             let v = self.eigenvectors.column(k);
@@ -34,9 +43,16 @@ impl SpectralDecomposition {
 
     pub fn low_rank(&self, k: usize) -> DMatrix<f64> {
         let n = self.eigenvalues.len();
-        if n == 0 { return DMatrix::zeros(0, 0); }
+        if n == 0 {
+            return DMatrix::zeros(0, 0);
+        }
         let mut indices: Vec<usize> = (0..n).collect();
-        indices.sort_by(|&a, &b| self.eigenvalues[b].abs().partial_cmp(&self.eigenvalues[a].abs()).unwrap());
+        indices.sort_by(|&a, &b| {
+            self.eigenvalues[b]
+                .abs()
+                .partial_cmp(&self.eigenvalues[a].abs())
+                .unwrap()
+        });
         let mut result = DMatrix::zeros(n, n);
         for &idx in indices.iter().take(k) {
             let v = self.eigenvectors.column(idx);
@@ -46,14 +62,28 @@ impl SpectralDecomposition {
     }
 }
 
-pub fn heat_kernel_spectral(eigenvalues: &[f64], eigenvectors: &DMatrix<f64>, t: f64, i: usize, j: usize, n_terms: usize) -> f64 {
-    eigenvalues.iter().take(n_terms)
+pub fn heat_kernel_spectral(
+    eigenvalues: &[f64],
+    eigenvectors: &DMatrix<f64>,
+    t: f64,
+    i: usize,
+    j: usize,
+    n_terms: usize,
+) -> f64 {
+    eigenvalues
+        .iter()
+        .take(n_terms)
         .zip(eigenvectors.column_iter().take(n_terms))
         .map(|(lambda, phi)| (-lambda * t).exp() * phi[i] * phi[j])
         .sum()
 }
 
-pub fn spectral_diffusion_solve(eigenvalues: &[f64], eigenvectors: &DMatrix<f64>, initial: &DVector<f64>, t: f64) -> DVector<f64> {
+pub fn spectral_diffusion_solve(
+    eigenvalues: &[f64],
+    eigenvectors: &DMatrix<f64>,
+    initial: &DVector<f64>,
+    t: f64,
+) -> DVector<f64> {
     let n = eigenvalues.len();
     let mut result = DVector::zeros(n);
     for k in 0..n {
@@ -70,7 +100,11 @@ pub fn spectral_gap(eigenvalues: &[f64]) -> Option<f64> {
     sorted.iter().find(|&&e| e > 1e-10).copied()
 }
 
-pub fn diffusion_kernel_matrix(eigenvalues: &[f64], eigenvectors: &DMatrix<f64>, t: f64) -> DMatrix<f64> {
+pub fn diffusion_kernel_matrix(
+    eigenvalues: &[f64],
+    eigenvectors: &DMatrix<f64>,
+    t: f64,
+) -> DMatrix<f64> {
     let n = eigenvalues.len();
     let mut result = DMatrix::zeros(n, n);
     for k in 0..n {
@@ -85,8 +119,12 @@ pub fn laplacian_1d_matrix(n: usize, dx: f64) -> DMatrix<f64> {
     let inv_dx2 = 1.0 / (dx * dx);
     for i in 0..n {
         l[(i, i)] = -2.0 * inv_dx2;
-        if i > 0 { l[(i, i - 1)] = 1.0 * inv_dx2; }
-        if i < n - 1 { l[(i, i + 1)] = 1.0 * inv_dx2; }
+        if i > 0 {
+            l[(i, i - 1)] = 1.0 * inv_dx2;
+        }
+        if i < n - 1 {
+            l[(i, i + 1)] = 1.0 * inv_dx2;
+        }
     }
     l
 }
@@ -155,10 +193,13 @@ mod tests {
 
     #[test]
     fn test_low_rank_approximation() {
-        let a = DMatrix::from_row_slice(4, 4, &[
-            4.0, 1.0, 0.0, 0.0, 1.0, 3.0, 1.0, 0.0,
-            0.0, 1.0, 2.0, 1.0, 0.0, 0.0, 1.0, 1.0,
-        ]);
+        let a = DMatrix::from_row_slice(
+            4,
+            4,
+            &[
+                4.0, 1.0, 0.0, 0.0, 1.0, 3.0, 1.0, 0.0, 0.0, 1.0, 2.0, 1.0, 0.0, 0.0, 1.0, 1.0,
+            ],
+        );
         let decomp = SpectralDecomposition::decompose(&a).unwrap();
         let lr = decomp.low_rank(2);
         assert_eq!(lr.nrows(), 4);

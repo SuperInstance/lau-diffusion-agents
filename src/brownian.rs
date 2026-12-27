@@ -2,7 +2,7 @@
 
 use nalgebra::DVector;
 use rand::Rng;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrownianConfig {
@@ -14,7 +14,12 @@ pub struct BrownianConfig {
 
 impl Default for BrownianConfig {
     fn default() -> Self {
-        Self { dimension: 1, dt: 0.01, sigma: 1.0, drift: 0.0 }
+        Self {
+            dimension: 1,
+            dt: 0.01,
+            sigma: 1.0,
+            drift: 0.0,
+        }
     }
 }
 
@@ -47,9 +52,16 @@ impl BrownianPath {
                     + config.drift * config.dt;
             }
             position += &inc;
-            steps.push(WienerStep { time: t, position: position.clone(), increment: inc });
+            steps.push(WienerStep {
+                time: t,
+                position: position.clone(),
+                increment: inc,
+            });
         }
-        BrownianPath { steps, config: config.clone() }
+        BrownianPath {
+            steps,
+            config: config.clone(),
+        }
     }
 
     pub fn final_position(&self) -> Option<&DVector<f64>> {
@@ -57,7 +69,10 @@ impl BrownianPath {
     }
 
     pub fn quadratic_variation(&self) -> f64 {
-        self.steps.iter().map(|s| s.increment.iter().map(|x| x * x).sum::<f64>()).sum()
+        self.steps
+            .iter()
+            .map(|s| s.increment.iter().map(|x| x * x).sum::<f64>())
+            .sum()
     }
 }
 
@@ -66,7 +81,11 @@ pub fn ito_lemma(f_value: f64, f_t: f64, f_w: f64, f_ww: f64, dt: f64, dw: f64) 
 }
 
 pub fn ito_integral(f_values: &[f64], increments: &[f64]) -> f64 {
-    f_values.iter().zip(increments.iter()).map(|(f, dw)| f * dw).sum()
+    f_values
+        .iter()
+        .zip(increments.iter())
+        .map(|(f, dw)| f * dw)
+        .sum()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,7 +110,12 @@ impl GeometricBrownian {
             s = s * ((mu - 0.5 * sigma * sigma) * dt + sigma * dw).exp();
             path.push((i as f64 * dt, s));
         }
-        GeometricBrownian { initial_value: s0, mu, sigma, path }
+        GeometricBrownian {
+            initial_value: s0,
+            mu,
+            sigma,
+            path,
+        }
     }
 }
 
@@ -117,7 +141,12 @@ impl OrnsteinUhlenbeck {
             x = x + theta * (mu - x) * dt + sigma * dw;
             path.push((i as f64 * dt, x));
         }
-        OrnsteinUhlenbeck { theta, mu, sigma, path }
+        OrnsteinUhlenbeck {
+            theta,
+            mu,
+            sigma,
+            path,
+        }
     }
 
     pub fn stationary_variance(&self) -> f64 {
@@ -125,7 +154,14 @@ impl OrnsteinUhlenbeck {
     }
 }
 
-pub fn reflecting_brownian(x0: f64, sigma: f64, dt: f64, n_steps: usize, lower: f64, upper: f64) -> Vec<(f64, f64)> {
+pub fn reflecting_brownian(
+    x0: f64,
+    sigma: f64,
+    dt: f64,
+    n_steps: usize,
+    lower: f64,
+    upper: f64,
+) -> Vec<(f64, f64)> {
     let mut rng = rand::thread_rng();
     let mut path = Vec::with_capacity(n_steps + 1);
     let mut x = x0;
@@ -136,8 +172,12 @@ pub fn reflecting_brownian(x0: f64, sigma: f64, dt: f64, n_steps: usize, lower: 
         let z: f64 = rng.gen_range(-1.0..1.0);
         x += sigma * z * sqrt_dt * std::f64::consts::SQRT_2;
         while x < lower || x > upper {
-            if x < lower { x = 2.0 * lower - x; }
-            if x > upper { x = 2.0 * upper - x; }
+            if x < lower {
+                x = 2.0 * lower - x;
+            }
+            if x > upper {
+                x = 2.0 * upper - x;
+            }
         }
         path.push((i as f64 * dt, x));
     }
@@ -159,7 +199,12 @@ mod tests {
 
     #[test]
     fn test_brownian_simulation() {
-        let cfg = BrownianConfig { dimension: 2, dt: 0.01, sigma: 1.0, drift: 0.0 };
+        let cfg = BrownianConfig {
+            dimension: 2,
+            dt: 0.01,
+            sigma: 1.0,
+            drift: 0.0,
+        };
         let path = BrownianPath::simulate(&cfg, 100);
         assert_eq!(path.steps.len(), 100);
         assert!(path.final_position().is_some());
@@ -167,7 +212,12 @@ mod tests {
 
     #[test]
     fn test_quadratic_variation() {
-        let cfg = BrownianConfig { dimension: 1, dt: 0.001, sigma: 1.0, drift: 0.0 };
+        let cfg = BrownianConfig {
+            dimension: 1,
+            dt: 0.001,
+            sigma: 1.0,
+            drift: 0.0,
+        };
         let path = BrownianPath::simulate(&cfg, 10000);
         let qv = path.quadratic_variation();
         let t = 10000.0 * 0.001;
@@ -207,7 +257,12 @@ mod tests {
 
     #[test]
     fn test_ou_stationary_variance() {
-        let ou = OrnsteinUhlenbeck { theta: 1.0, mu: 0.0, sigma: 1.0, path: vec![] };
+        let ou = OrnsteinUhlenbeck {
+            theta: 1.0,
+            mu: 0.0,
+            sigma: 1.0,
+            path: vec![],
+        };
         let var = ou.stationary_variance();
         assert_relative_eq!(var, 0.5, epsilon = 1e-10);
     }

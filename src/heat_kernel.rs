@@ -1,6 +1,6 @@
 //! Heat kernel on Riemannian manifolds, Gaussian diffusion, fundamental solutions.
 
-use nalgebra::{DVector, DMatrix};
+use nalgebra::{DMatrix, DVector};
 
 pub fn heat_kernel_euclidean(dim: usize, t: f64, x: &DVector<f64>, y: &DVector<f64>) -> f64 {
     assert!(t > 0.0, "Time must be positive");
@@ -22,7 +22,15 @@ pub fn heat_kernel_circle(t: f64, x: f64, y: f64, r: f64, n_terms: usize) -> f64
     sum / (4.0 * std::f64::consts::PI * t).sqrt()
 }
 
-pub fn heat_kernel_sphere(t: f64, theta1: f64, phi1: f64, theta2: f64, phi2: f64, r: f64, max_l: usize) -> f64 {
+pub fn heat_kernel_sphere(
+    t: f64,
+    theta1: f64,
+    phi1: f64,
+    theta2: f64,
+    phi2: f64,
+    r: f64,
+    max_l: usize,
+) -> f64 {
     assert!(t > 0.0);
     let cos_gamma = theta1.cos() * theta2.cos() + theta1.sin() * theta2.sin() * (phi1 - phi2).cos();
     let cos_gamma = cos_gamma.clamp(-1.0, 1.0);
@@ -52,7 +60,12 @@ pub fn legendre_polynomial(l: usize, x: f64) -> f64 {
     }
 }
 
-pub fn gaussian_kernel(x: &DVector<f64>, mu: &DVector<f64>, sigma_inv: &DMatrix<f64>, det_sigma: f64) -> f64 {
+pub fn gaussian_kernel(
+    x: &DVector<f64>,
+    mu: &DVector<f64>,
+    sigma_inv: &DMatrix<f64>,
+    det_sigma: f64,
+) -> f64 {
     let diff = x - mu;
     let dim = x.nrows() as f64;
     let exponent: f64 = -0.5 * (sigma_inv * &diff).dot(&diff);
@@ -103,7 +116,11 @@ mod tests {
         let x = DVector::from_vec(vec![0.0]);
         let y = DVector::from_vec(vec![0.0]);
         let k = heat_kernel_euclidean(1, 1.0, &x, &y);
-        assert_relative_eq!(k, 1.0 / (4.0 * std::f64::consts::PI).sqrt(), epsilon = 1e-10);
+        assert_relative_eq!(
+            k,
+            1.0 / (4.0 * std::f64::consts::PI).sqrt(),
+            epsilon = 1e-10
+        );
     }
 
     #[test]
@@ -143,10 +160,12 @@ mod tests {
     #[test]
     fn test_heat_equation_1d_decay() {
         let n = 50;
-        let u0: Vec<f64> = (0..n).map(|i| {
-            let x = i as f64 / (n - 1) as f64;
-            (-((x - 0.5) * 10.0).powi(2)).exp()
-        }).collect();
+        let u0: Vec<f64> = (0..n)
+            .map(|i| {
+                let x = i as f64 / (n - 1) as f64;
+                (-((x - 0.5) * 10.0).powi(2)).exp()
+            })
+            .collect();
         let result = heat_equation_1d(&u0, 0.1, 0.02, 0.0001, 100);
         let max_val = result.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         let initial_max = u0.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
@@ -156,10 +175,12 @@ mod tests {
     #[test]
     fn test_heat_equation_1d_preserves_mass() {
         let n = 20;
-        let u0: Vec<f64> = (0..n).map(|i| {
-            let x = i as f64 / (n - 1) as f64;
-            (-((x - 0.5) * 8.0).powi(2)).exp()
-        }).collect();
+        let u0: Vec<f64> = (0..n)
+            .map(|i| {
+                let x = i as f64 / (n - 1) as f64;
+                (-((x - 0.5) * 8.0).powi(2)).exp()
+            })
+            .collect();
         let initial_mass: f64 = u0.iter().sum();
         let result = heat_equation_1d(&u0, 0.01, 0.1, 0.001, 10);
         let final_mass: f64 = result.iter().sum();

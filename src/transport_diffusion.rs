@@ -1,7 +1,7 @@
 //! Wasserstein gradient flow, Sinkhorn divergence.
 
-use nalgebra::{DVector, DMatrix};
-use serde::{Serialize, Deserialize};
+use nalgebra::{DMatrix, DVector};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscreteDistribution {
@@ -15,26 +15,49 @@ impl DiscreteDistribution {
         if (sum - 1.0).abs() > 0.01 {
             return Err(format!("Probabilities must sum to 1.0, got {}", sum));
         }
-        Ok(Self { support, probabilities })
+        Ok(Self {
+            support,
+            probabilities,
+        })
     }
 
     pub fn normalized(support: Vec<f64>, mut probabilities: Vec<f64>) -> Self {
         let sum: f64 = probabilities.iter().sum();
-        if sum > 0.0 { for p in &mut probabilities { *p /= sum; } }
-        Self { support, probabilities }
+        if sum > 0.0 {
+            for p in &mut probabilities {
+                *p /= sum;
+            }
+        }
+        Self {
+            support,
+            probabilities,
+        }
     }
 
     pub fn mean(&self) -> f64 {
-        self.support.iter().zip(self.probabilities.iter()).map(|(x, p)| x * p).sum()
+        self.support
+            .iter()
+            .zip(self.probabilities.iter())
+            .map(|(x, p)| x * p)
+            .sum()
     }
 
     pub fn variance(&self) -> f64 {
         let mu = self.mean();
-        self.support.iter().zip(self.probabilities.iter()).map(|(x, p)| p * (x - mu).powi(2)).sum()
+        self.support
+            .iter()
+            .zip(self.probabilities.iter())
+            .map(|(x, p)| p * (x - mu).powi(2))
+            .sum()
     }
 
     pub fn entropy(&self) -> f64 {
-        -self.probabilities.iter().filter(|&&p| p > 1e-15).map(|&p| p * p.ln()).sum::<f64>()
+        -self
+            .probabilities
+            .iter()
+            .filter(|&&p| p > 1e-15)
+            .map(|&p| p * p.ln())
+            .sum::<f64>()
     }
 }
 
@@ -72,10 +95,21 @@ pub fn wasserstein_1d(a: &DiscreteDistribution, b: &DiscreteDistribution) -> f64
 }
 
 fn cdf_at(sorted_pairs: &[(&f64, &f64)], x: f64) -> f64 {
-    sorted_pairs.iter().filter(|(xi, _)| **xi <= x).map(|(_, p)| **p).sum()
+    sorted_pairs
+        .iter()
+        .filter(|(xi, _)| **xi <= x)
+        .map(|(_, p)| **p)
+        .sum()
 }
 
-pub fn sinkhorn(a: &DVector<f64>, b: &DVector<f64>, cost: &DMatrix<f64>, reg: f64, max_iter: usize, tol: f64) -> (DMatrix<f64>, DVector<f64>, DVector<f64>) {
+pub fn sinkhorn(
+    a: &DVector<f64>,
+    b: &DVector<f64>,
+    cost: &DMatrix<f64>,
+    reg: f64,
+    max_iter: usize,
+    tol: f64,
+) -> (DMatrix<f64>, DVector<f64>, DVector<f64>) {
     let n = a.nrows();
     let m = b.nrows();
     let mut u = DVector::from_element(n, 1.0 / n as f64);
@@ -84,21 +118,36 @@ pub fn sinkhorn(a: &DVector<f64>, b: &DVector<f64>, cost: &DMatrix<f64>, reg: f6
 
     for _ in 0..max_iter {
         let kv = &k * &v;
-        for i in 0..n { if kv[i].abs() > 1e-15 { u[i] = a[i] / kv[i]; } }
+        for i in 0..n {
+            if kv[i].abs() > 1e-15 {
+                u[i] = a[i] / kv[i];
+            }
+        }
         let ktu = &k.transpose() * &u;
-        for j in 0..m { if ktu[j].abs() > 1e-15 { v[j] = b[j] / ktu[j]; } }
+        for j in 0..m {
+            if ktu[j].abs() > 1e-15 {
+                v[j] = b[j] / ktu[j];
+            }
+        }
         let ktu_new = &k.transpose() * &u;
         let err: f64 = (&ktu_new - b).iter().map(|x| x.abs()).sum();
-        if err < tol { break; }
+        if err < tol {
+            break;
+        }
     }
 
     let mut plan = DMatrix::zeros(n, m);
-    for i in 0..n { for j in 0..m { plan[(i, j)] = u[i] * k[(i, j)] * v[j]; } }
+    for i in 0..n {
+        for j in 0..m {
+            plan[(i, j)] = u[i] * k[(i, j)] * v[j];
+        }
+    }
     (plan, u, v)
 }
 
 pub fn kl_divergence(p: &DVector<f64>, q: &DVector<f64>) -> f64 {
-    p.iter().zip(q.iter())
+    p.iter()
+        .zip(q.iter())
         .filter(|(&pi, _)| pi > 1e-15)
         .map(|(&pi, &qi)| pi * (pi / qi.max(1e-15)).ln())
         .sum()
@@ -109,7 +158,11 @@ pub fn js_divergence(p: &DVector<f64>, q: &DVector<f64>) -> f64 {
     0.5 * kl_divergence(p, &m) + 0.5 * kl_divergence(q, &m)
 }
 
-pub fn wasserstein_gradient_step(positions: &mut [f64], target: &DiscreteDistribution, step_size: f64) {
+pub fn wasserstein_gradient_step(
+    positions: &mut [f64],
+    target: &DiscreteDistribution,
+    step_size: f64,
+) {
     let n = positions.len();
     positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
     for i in 0..n {
@@ -125,7 +178,9 @@ pub fn quantile_function(dist: &DiscreteDistribution, q: f64) -> f64 {
     let mut cumsum = 0.0;
     for (&x, &p) in &pairs {
         cumsum += p;
-        if cumsum >= q { return x; }
+        if cumsum >= q {
+            return x;
+        }
     }
     *pairs.last().unwrap().0
 }

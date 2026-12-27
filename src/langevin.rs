@@ -1,8 +1,8 @@
 //! Langevin dynamics, Hamiltonian Monte Carlo for agent sampling.
 
 use nalgebra::DVector;
-use serde::{Serialize, Deserialize};
 use rand::Rng;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LangevinConfig {
@@ -15,7 +15,13 @@ pub struct LangevinConfig {
 
 impl Default for LangevinConfig {
     fn default() -> Self {
-        Self { dimension: 1, dt: 0.001, friction: 1.0, temperature: 1.0, n_steps: 1000 }
+        Self {
+            dimension: 1,
+            dt: 0.001,
+            friction: 1.0,
+            temperature: 1.0,
+            n_steps: 1000,
+        }
     }
 }
 
@@ -25,16 +31,28 @@ pub trait PotentialEnergy: Send + Sync {
 }
 
 #[derive(Debug, Clone)]
-pub struct QuadraticPotential { pub a: nalgebra::DMatrix<f64> }
+pub struct QuadraticPotential {
+    pub a: nalgebra::DMatrix<f64>,
+}
 
 impl QuadraticPotential {
-    pub fn new(a: nalgebra::DMatrix<f64>) -> Self { Self { a } }
-    pub fn identity(dim: usize) -> Self { Self { a: nalgebra::DMatrix::identity(dim, dim) } }
+    pub fn new(a: nalgebra::DMatrix<f64>) -> Self {
+        Self { a }
+    }
+    pub fn identity(dim: usize) -> Self {
+        Self {
+            a: nalgebra::DMatrix::identity(dim, dim),
+        }
+    }
 }
 
 impl PotentialEnergy for QuadraticPotential {
-    fn value(&self, x: &DVector<f64>) -> f64 { 0.5 * (&self.a * x).dot(x) }
-    fn gradient(&self, x: &DVector<f64>) -> DVector<f64> { &self.a * x }
+    fn value(&self, x: &DVector<f64>) -> f64 {
+        0.5 * (&self.a * x).dot(x)
+    }
+    fn gradient(&self, x: &DVector<f64>) -> DVector<f64> {
+        &self.a * x
+    }
 }
 
 pub struct DoubleWellPotential;
@@ -55,7 +73,11 @@ pub struct LangevinResult {
     pub config: LangevinConfig,
 }
 
-pub fn overdamped_langevin(config: &LangevinConfig, x0: &DVector<f64>, potential: &dyn PotentialEnergy) -> LangevinResult {
+pub fn overdamped_langevin(
+    config: &LangevinConfig,
+    x0: &DVector<f64>,
+    potential: &dyn PotentialEnergy,
+) -> LangevinResult {
     let mut rng = rand::thread_rng();
     let mut x = x0.clone();
     let mut trajectory = Vec::with_capacity(config.n_steps);
@@ -74,11 +96,18 @@ pub fn overdamped_langevin(config: &LangevinConfig, x0: &DVector<f64>, potential
         trajectory.push(x.clone());
         energies.push(potential.value(&x));
     }
-    LangevinResult { trajectory, energies, config: config.clone() }
+    LangevinResult {
+        trajectory,
+        energies,
+        config: config.clone(),
+    }
 }
 
 pub fn underdamped_langevin(
-    config: &LangevinConfig, x0: &DVector<f64>, v0: &DVector<f64>, potential: &dyn PotentialEnergy,
+    config: &LangevinConfig,
+    x0: &DVector<f64>,
+    v0: &DVector<f64>,
+    potential: &dyn PotentialEnergy,
 ) -> (Vec<DVector<f64>>, Vec<DVector<f64>>) {
     let mut rng = rand::thread_rng();
     let mut x = x0.clone();
@@ -113,7 +142,13 @@ pub struct HMCConfig {
 
 impl Default for HMCConfig {
     fn default() -> Self {
-        Self { dimension: 1, step_size: 0.1, n_leapfrog: 10, n_samples: 1000, temperature: 1.0 }
+        Self {
+            dimension: 1,
+            step_size: 0.1,
+            n_leapfrog: 10,
+            n_samples: 1000,
+            temperature: 1.0,
+        }
     }
 }
 
@@ -124,7 +159,11 @@ pub struct HMCResult {
     pub hamiltonians: Vec<f64>,
 }
 
-pub fn hmc_sample(config: &HMCConfig, x0: &DVector<f64>, potential: &dyn PotentialEnergy) -> HMCResult {
+pub fn hmc_sample(
+    config: &HMCConfig,
+    x0: &DVector<f64>,
+    potential: &dyn PotentialEnergy,
+) -> HMCResult {
     let mut rng = rand::thread_rng();
     let mut x = x0.clone();
     let mut samples = Vec::with_capacity(config.n_samples);
@@ -157,11 +196,17 @@ pub fn hmc_sample(config: &HMCConfig, x0: &DVector<f64>, potential: &dyn Potenti
         samples.push(x.clone());
         hamiltonians.push(potential.value(&x));
     }
-    HMCResult { samples, acceptance_rate: accepted as f64 / config.n_samples as f64, hamiltonians }
+    HMCResult {
+        samples,
+        acceptance_rate: accepted as f64 / config.n_samples as f64,
+        hamiltonians,
+    }
 }
 
 pub fn kinetic_temperature(velocities: &[DVector<f64>]) -> f64 {
-    if velocities.is_empty() { return 0.0; }
+    if velocities.is_empty() {
+        return 0.0;
+    }
     let dim = velocities[0].nrows();
     let ke: f64 = velocities.iter().map(|v| v.dot(v) / 2.0).sum::<f64>() / velocities.len() as f64;
     ke / (dim as f64 / 2.0)
@@ -193,7 +238,13 @@ mod tests {
 
     #[test]
     fn test_overdamped_langevin_runs() {
-        let config = LangevinConfig { dimension: 2, dt: 0.001, friction: 1.0, temperature: 1.0, n_steps: 100 };
+        let config = LangevinConfig {
+            dimension: 2,
+            dt: 0.001,
+            friction: 1.0,
+            temperature: 1.0,
+            n_steps: 100,
+        };
         let x0 = DVector::zeros(2);
         let pot = QuadraticPotential::identity(2);
         let result = overdamped_langevin(&config, &x0, &pot);
@@ -203,7 +254,13 @@ mod tests {
 
     #[test]
     fn test_underdamped_langevin_runs() {
-        let config = LangevinConfig { dimension: 1, dt: 0.001, friction: 1.0, temperature: 1.0, n_steps: 200 };
+        let config = LangevinConfig {
+            dimension: 1,
+            dt: 0.001,
+            friction: 1.0,
+            temperature: 1.0,
+            n_steps: 200,
+        };
         let x0 = DVector::zeros(1);
         let v0 = DVector::zeros(1);
         let pot = QuadraticPotential::identity(1);
@@ -214,17 +271,33 @@ mod tests {
 
     #[test]
     fn test_hmc_sampling_quadratic() {
-        let config = HMCConfig { dimension: 1, step_size: 0.1, n_leapfrog: 10, n_samples: 500, temperature: 1.0 };
+        let config = HMCConfig {
+            dimension: 1,
+            step_size: 0.1,
+            n_leapfrog: 10,
+            n_samples: 500,
+            temperature: 1.0,
+        };
         let x0 = DVector::zeros(1);
         let pot = QuadraticPotential::identity(1);
         let result = hmc_sample(&config, &x0, &pot);
         assert_eq!(result.samples.len(), 500);
-        assert!(result.acceptance_rate > 0.3, "Acceptance rate too low: {}", result.acceptance_rate);
+        assert!(
+            result.acceptance_rate > 0.3,
+            "Acceptance rate too low: {}",
+            result.acceptance_rate
+        );
     }
 
     #[test]
     fn test_hmc_double_well() {
-        let config = HMCConfig { dimension: 1, step_size: 0.05, n_leapfrog: 20, n_samples: 500, temperature: 1.0 };
+        let config = HMCConfig {
+            dimension: 1,
+            step_size: 0.05,
+            n_leapfrog: 20,
+            n_samples: 500,
+            temperature: 1.0,
+        };
         let x0 = DVector::from_vec(vec![1.0]);
         let result = hmc_sample(&config, &x0, &DoubleWellPotential);
         assert!(result.acceptance_rate > 0.1);
