@@ -6,7 +6,7 @@ A Rust crate implementing the core objects of **stochastic diffusion theory**: W
 
 A unified `AgentDiffusion` API ties all modules together for multi-agent particle systems.
 
-Every result is verified by **101 unit tests**.
+The crate has unit tests, and `tests/repair.rs` compares key results with published formulas. Invalid or oversize input gives NaN, an empty result or an error.
 
 ---
 
@@ -18,7 +18,7 @@ Every result is verified by **101 unit tests**.
 - **Langevin dynamics**: Overdamped Langevin, underdamped Langevin, Hamiltonian Monte Carlo (HMC) with leapfrog integrator, quadratic and double-well potentials, kinetic temperature
 - **Fractional diffusion**: α-stable distributions via Chambers–Mallows–Stuck method, Lévy flights, Grünwald–Letnikov fractional derivatives, fractional diffusion PDE, anomalous exponent estimation, characteristic function
 - **Reaction-diffusion**: Gray–Scott model (Turing patterns), FitzHugh–Nagumo model (excitable media), Turing instability analysis
-- **Spectral diffusion**: 1D Laplacian, graph Laplacian (unnormalized + normalized), spectral decomposition via SVD, heat kernel from eigenvalues, spectral gap, diffusion kernel matrix, low-rank approximation
+- **Spectral diffusion**: 1D Laplacian, graph Laplacian (unnormalized + normalized), symmetric eigendecomposition, heat kernel from eigenvalues, spectral gap, diffusion kernel matrix, low-rank approximation
 - **Transport diffusion**: Discrete distributions, Wasserstein-1 distance, Sinkhorn algorithm for regularized optimal transport, KL divergence, Jensen–Shannon divergence, quantile functions, Wasserstein gradient flow
 - **Anisotropic diffusion**: 3×3 diffusion tensors, fractional anisotropy, mean/radial diffusivity, Perona–Malik edge-preserving diffusion, tensor-valued diffusion, structure tensor computation
 
@@ -28,7 +28,7 @@ Every result is verified by **101 unit tests**.
 
 **Diffusion is the universal smoothing mechanism.** Whether it's particles spreading in a fluid, information propagating across a network, probability distributions relaxing to equilibrium, or agents exploring a state space — the mathematics is the same:
 
-```
+```text
 ∂u/∂t = D ∇²u
 ```
 
@@ -48,7 +48,7 @@ The `AgentDiffusion` struct treats diffusion as a **population-level process**: 
 
 ```toml
 [dependencies]
-lau-diffusion-agents = "0.1"
+lau-diffusion-agents = "0.2"
 ```
 
 Or clone directly:
@@ -84,6 +84,7 @@ println!("Final position: {:?}", path.final_position());
 println!("Quadratic variation: {}", path.quadratic_variation());
 
 // Itô's lemma: df = f_t dt + f_W dW + ½ f_{WW} dW²
+let (f_value, f_t, f_w, f_ww, dt, dw) = (1.0, 0.0, 2.0, 2.0, 0.01, 0.1);
 let f_new = ito_lemma(f_value, f_t, f_w, f_ww, dt, dw);
 
 // Geometric Brownian motion (stock price model)
@@ -107,9 +108,11 @@ use lau_diffusion_agents::fokker_planck::{FokkerPlanck1D, DriftDiffusionDecompos
 
 // Solve ∂p/∂t = −∂(a·p)/∂x + ∂²(D·p)/∂x²
 let fp = FokkerPlanck1D::new(101, -5.0, 5.0);
+let p0: Vec<f64> = fp.grid().iter().map(|x| (-x * x / 2.0).exp()).collect();
 let result = fp.evolve(&p0, |x| -x, |_| 1.0, 0.001, 500);
 
 // Estimate drift and diffusion from observations
+let (observations, dt) = ([0.0, 0.1, 0.05, 0.2], 0.01);
 let decomp = DriftDiffusionDecomposition::estimate(&observations, dt);
 println!("drift={}, diffusion={}", decomp.estimated_drift, decomp.estimated_diffusion);
 ```
@@ -122,13 +125,16 @@ use lau_diffusion_agents::langevin::{
     QuadraticPotential, DoubleWellPotential,
 };
 
+let x0 = nalgebra::DVector::zeros(2);
+
 // Overdamped Langevin: dX = −∇V/γ dt + √(2T/γ) dW
 let config = LangevinConfig { dimension: 2, dt: 0.001, friction: 1.0, temperature: 1.0, n_steps: 1000 };
 let result = overdamped_langevin(&config, &x0, &QuadraticPotential::identity(2));
 
 // Hamiltonian Monte Carlo sampling
 let hmc_config = HMCConfig { dimension: 1, step_size: 0.1, n_leapfrog: 10, n_samples: 500, temperature: 1.0 };
-let hmc_result = hmc_sample(&hmc_config, &x0, &DoubleWellPotential);
+let start = nalgebra::DVector::zeros(1);
+let hmc_result = hmc_sample(&hmc_config, &start, &DoubleWellPotential);
 println!("Acceptance rate: {}", hmc_result.acceptance_rate);
 ```
 
@@ -227,7 +233,7 @@ println!("MSD: {}", agents.mean_squared_displacement());
 | Type / Function | Description |
 |----------------|-------------|
 | `SpectralDecomposition` | Eigenvalues + eigenvectors. Methods: `decompose(M)`, `reconstruct()`, `low_rank(k)`, `eigenvalues`, `eigenvectors` |
-| `laplacian_1d_matrix(n, dx)` | 1D discrete Laplacian |
+| `laplacian_1d_matrix(n, dx)` | 1D discrete second difference Δ (negative semidefinite: negate it for the solvers here) |
 | `graph_laplacian(adj)` | Unnormalized graph Laplacian L = D − A |
 | `normalized_graph_laplacian(adj)` | Symmetric normalized L = I − D^(−½)AD^(−½) |
 | `heat_kernel_spectral(evals, evecs, t, i, j, n_terms)` | K_t(i,j) = Σ exp(−λₖt) φₖ(i)φₖ(j) |
@@ -242,7 +248,7 @@ println!("MSD: {}", agents.mean_squared_displacement());
 | `DiscreteDistribution` | Finite-support distribution. Methods: `new(support, probs)`, `normalized(support, probs)`, `mean()`, `variance()`, `entropy()` |
 | `cost_matrix(a, b, p)` | C_ij = |aᵢ − bⱼ|^p |
 | `wasserstein_1d(a, b)` | W₁ distance via CDFs |
-| `sinkhorn(a, b, cost, reg, max_iter, tol)` | Sinkhorn algorithm → (transport plan, u, v) |
+| `sinkhorn(a, b, cost, reg, max_iter, tol)` | Sinkhorn algorithm → (transport plan, u, v); check `marginal_error` for convergence |
 | `kl_divergence(p, q)` | D_KL(p‖q) = Σ pᵢ ln(pᵢ/qᵢ) |
 | `js_divergence(p, q)` | D_JS(p‖q) = ½ D_KL(p‖m) + ½ D_KL(q‖m) |
 | `wasserstein_gradient_step(positions, target, step_size)` | One step of Wasserstein gradient flow |
@@ -270,7 +276,7 @@ println!("MSD: {}", agents.mean_squared_displacement());
 
 ### Architecture
 
-```
+```text
 brownian ──→ agent_diffusion (unified API)
    │              │
    ├── fokker_planck ──→ transport_diffusion (Wasserstein, Sinkhorn)
@@ -317,7 +323,7 @@ The extra term ½ f_{WW} dt is the **Itô correction** and is what makes stochas
 
 For an SDE dX = a(X)dt + b(X)dW, the PDF p(x,t) satisfies:
 
-```
+```text
 ∂p/∂t = −∂(a·p)/∂x + ½ ∂²(b²·p)/∂x²
 ```
 
@@ -355,7 +361,7 @@ A symmetric α-stable distribution S(α, 0, σ, 0) has characteristic function �
 
 The fractional Laplacian (−Δ)^(α/2) is discretized via **Grünwald–Letnikov coefficients**:
 
-```
+```text
 w₀ = 1,  wₖ = wₖ₋₁ · (1 − (α+1)/k)
 ```
 
@@ -385,7 +391,7 @@ The **FitzHugh–Nagumo** model: ∂u/∂t = u − u³/3 − v + DuΔu, ∂v/∂
 
 The **Wasserstein-1 distance** between distributions μ, ν on ℝ:
 
-```
+```text
 W₁(μ, ν) = ∫ |F_μ(x) − F_ν(x)| dx
 ```
 

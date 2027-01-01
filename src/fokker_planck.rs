@@ -1,7 +1,6 @@
 //! Fokker-Planck equation, drift-diffusion decomposition, stationary distributions.
 
-use nalgebra::DVector;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DriftDiffusionDecomposition {
@@ -12,8 +11,12 @@ pub struct DriftDiffusionDecomposition {
 impl DriftDiffusionDecomposition {
     pub fn estimate(observations: &[f64], dt: f64) -> Self {
         let n = observations.len();
-        if n < 2 {
-            return Self { estimated_drift: 0.0, estimated_diffusion: 0.0 };
+        // Not known from fewer than two observations or without a time step.
+        if n < 2 || !(dt > 0.0) {
+            return Self {
+                estimated_drift: f64::NAN,
+                estimated_diffusion: f64::NAN,
+            };
         }
         let mut sum_drift = 0.0;
         let mut sum_diff = 0.0;
@@ -23,7 +26,8 @@ impl DriftDiffusionDecomposition {
             sum_diff += dx * dx / dt;
         }
         let estimated_drift = sum_drift / (n - 1) as f64;
-        let estimated_diffusion = (sum_diff / (n - 1) as f64 - estimated_drift * estimated_drift * dt) / 2.0;
+        let estimated_diffusion =
+            (sum_diff / (n - 1) as f64 - estimated_drift * estimated_drift * dt) / 2.0;
         DriftDiffusionDecomposition {
             estimated_drift,
             estimated_diffusion: estimated_diffusion.abs(),
@@ -40,21 +44,59 @@ pub struct FokkerPlanck1D {
 
 impl FokkerPlanck1D {
     pub fn new(n_points: usize, x_min: f64, x_max: f64) -> Self {
-        let dx = (x_max - x_min) / (n_points - 1) as f64;
-        Self { n_points, x_min, x_max, dx }
+        // Fewer than two points has no spacing: dx is NaN.
+        let dx = if n_points < 2 {
+            f64::NAN
+        } else {
+            (x_max - x_min) / (n_points - 1) as f64
+        };
+        Self {
+            n_points,
+            x_min,
+            x_max,
+            dx,
+        }
     }
 
     pub fn grid(&self) -> Vec<f64> {
-        (0..self.n_points).map(|i| self.x_min + i as f64 * self.dx).collect()
+        (0..self.n_points.min(crate::MAX_ELEMENTS))
+            .map(|i| self.x_min + i as f64 * self.dx)
+            .collect()
     }
 
-    pub fn evolve<F, G>(&self, p0: &[f64], drift_fn: F, diffusion_fn: G, dt: f64, n_steps: usize) -> Vec<f64>
-    where F: Fn(f64) -> f64, G: Fn(f64) -> f64,
+    pub fn evolve<F, G>(
+        &self,
+        p0: &[f64],
+        drift_fn: F,
+        diffusion_fn: G,
+        dt: f64,
+        n_steps: usize,
+    ) -> Vec<f64>
+    where
+        F: Fn(f64) -> f64,
+        G: Fn(f64) -> f64,
     {
         let n = self.n_points;
         let dx = self.dx;
-        let r = dt / (dx * dx);
-        assert!(r < 0.5, "Stability condition violated");
+        // All NaN when the input does not fit, or a step could turn a density
+        // negative: it needs |a| dx <= 2 D and dt small enough, at every face.
+        let nan = vec![f64::NAN; p0.len()];
+        if p0.len() != n || n < 3 || !(dx > 0.0 && dt >= 0.0) {
+            return nan;
+        }
+        let faces: Vec<f64> = (0..n - 1)
+            .map(|i| self.x_min + (i as f64 + 0.5) * dx)
+            .collect();
+        let stable = faces.windows(2).all(|w| {
+            let (d_m, d_p) = (diffusion_fn(w[0]), diffusion_fn(w[1]));
+            let (a_m, a_p) = (drift_fn(w[0]), drift_fn(w[1]));
+            a_m.abs() * dx <= 2.0 * d_m
+                && a_p.abs() * dx <= 2.0 * d_p
+                && dt * ((d_m + d_p) / (dx * dx) + (a_p - a_m) / (2.0 * dx)) <= 1.0
+        });
+        if !stable {
+            return nan;
+        }
         let grid = self.grid();
         let mut p = p0.to_vec();
 
@@ -68,9 +110,9 @@ impl FokkerPlanck1D {
                 let diff_flux = (d_p * (p[i + 1] - p[i]) - d_m * (p[i] - p[i - 1])) / (dx * dx);
                 let a_m = drift_fn(x_m);
                 let a_p = drift_fn(x_p);
-                let drift_flux = -(a_p * (p[i + 1] + p[i]) * 0.5 - a_m * (p[i] + p[i - 1]) * 0.5) / dx;
+                let drift_flux =
+                    -(a_p * (p[i + 1] + p[i]) * 0.5 - a_m * (p[i] + p[i - 1]) * 0.5) / dx;
                 p_new[i] = p[i] + dt * (diff_flux + drift_flux);
-                p_new[i] = p_new[i].max(0.0);
             }
             p_new[0] = p_new[1];
             p_new[n - 1] = p_new[n - 2];
@@ -82,12 +124,20 @@ impl FokkerPlanck1D {
     pub fn stationary_ou(&self, theta: f64, mu: f64, sigma: f64) -> Vec<f64> {
         let var = sigma * sigma / (2.0 * theta);
         let grid = self.grid();
+        if !(theta > 0.0 && var > 0.0) {
+            return vec![f64::NAN; grid.len()];
+        }
         let norm = 1.0 / (2.0 * std::f64::consts::PI * var).sqrt();
-        grid.iter().map(|&x| norm * (-(x - mu).powi(2) / (2.0 * var)).exp()).collect()
+        grid.iter()
+            .map(|&x| norm * (-(x - mu).powi(2) / (2.0 * var)).exp())
+            .collect()
     }
 }
 
 pub fn entropy_production_rate(drift: &[f64], diffusion: f64, density: &[f64], dx: f64) -> f64 {
+    if density.len() < 3 || drift.len() != density.len() || !(diffusion > 0.0) {
+        return f64::NAN;
+    }
     let n = density.len();
     let mut rate = 0.0;
     for i in 1..n - 1 {
@@ -101,6 +151,9 @@ pub fn entropy_production_rate(drift: &[f64], diffusion: f64, density: &[f64], d
 }
 
 pub fn probability_current(drift: &[f64], diffusion: &[f64], density: &[f64], dx: f64) -> Vec<f64> {
+    if density.len() < 3 || drift.len() != density.len() || diffusion.len() != density.len() {
+        return vec![f64::NAN; density.len()];
+    }
     let n = density.len();
     let mut current = vec![0.0; n];
     for i in 1..n - 1 {
@@ -129,7 +182,10 @@ mod tests {
     fn test_fp1d_ou_evolution() {
         let fp = FokkerPlanck1D::new(101, -5.0, 5.0);
         let grid = fp.grid();
-        let p0: Vec<f64> = grid.iter().map(|&x| (-(x - 2.0).powi(2) / 0.1).exp()).collect();
+        let p0: Vec<f64> = grid
+            .iter()
+            .map(|&x| (-(x - 2.0).powi(2) / 0.1).exp())
+            .collect();
         let result = fp.evolve(&p0, |x| -(x), |_| 1.0, 0.001, 500);
         assert!(result.iter().all(|&v| v >= 0.0));
         let mass: f64 = result.iter().sum::<f64>() * fp.dx;
@@ -147,7 +203,10 @@ mod tests {
     #[test]
     fn test_drift_diffusion_estimation() {
         let mut obs = vec![0.0];
-        let theta = 1.0; let mu = 2.0; let sigma = 0.5; let dt: f64 = 0.001;
+        let theta = 1.0;
+        let mu = 2.0;
+        let sigma = 0.5;
+        let dt: f64 = 0.001;
         let mut rng = rand::thread_rng();
         for _ in 0..10000 {
             let x = *obs.last().unwrap();
@@ -162,17 +221,19 @@ mod tests {
     #[test]
     fn test_drift_diffusion_short() {
         let decomp = DriftDiffusionDecomposition::estimate(&[1.0], 0.1);
-        assert_eq!(decomp.estimated_drift, 0.0);
-        assert_eq!(decomp.estimated_diffusion, 0.0);
+        assert!(decomp.estimated_drift.is_nan());
+        assert!(decomp.estimated_diffusion.is_nan());
     }
 
     #[test]
     fn test_probability_current_zero_drift() {
         let n = 11;
-        let density: Vec<f64> = (0..n).map(|i| {
-            let x = i as f64 / 10.0;
-            (-((x - 0.5) * 5.0).powi(2)).exp()
-        }).collect();
+        let density: Vec<f64> = (0..n)
+            .map(|i| {
+                let x = i as f64 / 10.0;
+                (-((x - 0.5) * 5.0).powi(2)).exp()
+            })
+            .collect();
         let drift = vec![0.0; n];
         let diffusion = vec![1.0; n];
         let current = probability_current(&drift, &diffusion, &density, 0.1);
@@ -183,7 +244,9 @@ mod tests {
     fn test_entropy_production_nonneg() {
         let n = 51;
         let drift: Vec<f64> = (0..n).map(|i| -0.1 * (i as f64 - 25.0)).collect();
-        let density: Vec<f64> = (0..n).map(|i| (-((i as f64 - 25.0) / 5.0).powi(2)).exp()).collect();
+        let density: Vec<f64> = (0..n)
+            .map(|i| (-((i as f64 - 25.0) / 5.0).powi(2)).exp())
+            .collect();
         let rate = entropy_production_rate(&drift, 1.0, &density, 0.1);
         assert!(rate >= 0.0);
     }
