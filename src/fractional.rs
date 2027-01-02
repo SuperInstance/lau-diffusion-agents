@@ -296,7 +296,16 @@ mod tests {
         let flight = LevyFlight::simulate(1, 1.5, 200, 1.0);
         let msd = flight.mean_square_displacement();
         assert_eq!(msd.len(), 201);
-        assert!(msd[100] > msd[10]);
+        assert_eq!(msd[0], 0.0);
+        // One random walk may return near its origin, so check each value, not growth.
+        for (k, p) in flight.positions.iter().enumerate() {
+            assert_eq!(msd[k], p[0] * p[0]);
+        }
+        for (k, step) in flight.step_sizes.iter().enumerate() {
+            let moved = (flight.positions[k + 1][0] - flight.positions[k][0]).abs();
+            let size = flight.positions[k][0].abs() + step;
+            assert!((moved - step).abs() <= 1e-12 * (1.0 + size));
+        }
     }
 
     #[test]
